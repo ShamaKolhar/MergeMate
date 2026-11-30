@@ -4,7 +4,9 @@
 
 Most people who open their first pull request to an open-source project never come back. I wanted to understand why, using real GitHub data, and then build something that could help: a model that estimates a newcomer's chance of getting merged, and a coach that checks their PR against the project's own contribution rules.
 
-> **Status:** data collection, product analytics, modelling, the final 2026 test, SHAP explanations and calibration are done, and a first version of the coach works. Its evaluation and the deployed app are in progress (see [Roadmap](#roadmap)).
+**Try it: [mergemate.streamlit.app](https://mergemate.streamlit.app)**. Paste a link to a pull request in any of the 50 supported projects. (If the app has been idle, it takes a minute to wake up.)
+
+![MergeMate app](docs/figures/05_app.png)
 
 ---
 
@@ -248,6 +250,32 @@ The app uses **Haiku by default, with Sonnet available on request**. Sonnet is c
 
 **What 50 projects say about AI.** A text scan of all the collected rules found that 15 of the 50 projects (30%) have a policy on AI-assisted contributions. Two ban AI-written content outright, most require disclosure, and two speak directly to AI agents (one asks them not to write the PR summary). JabRef was the only one using decoys. This is why the coach only advises and never writes anything for the contributor: a tool that drafted PR text would break the rules of the very projects it's meant to help with.
 
+### Does the coach actually help?
+
+The evaluation shows the advice is mostly correct. It doesn't show that following it gets more PRs merged, because a careful newcomer might have been merged anyway. That needs a randomised experiment, which I've designed but not run: [A/B test design](docs/ab_test_design.md).
+
+In short, a bot in partner repositories posts the coach's advice on half of newcomers' first PRs, randomised per newcomer within each repository, and nothing on the other half. The primary metric is the same 30-day merge rate the model predicts, with spam closures and maintainer opt-outs as guardrails. To detect a 6-point lift from the 37.5% baseline takes about 2,100 newcomers, roughly six months at the current rate across the 50 repositories. The model's own score, computed before any advice is shown, serves as a covariate (CUPED) to cut the noise. Repositories that ban AI-generated content are excluded.
+
+## The app
+
+The Streamlit app takes a pull request link and shows four things: the calibrated chance of a merge within 30 days, compared with the 2026 average; what the contributor can improve, in plain language; what's already helping and what's outside their control; and the coach's advice, checked against that project's own rules.
+
+![What to improve, what's helping and what's outside your control](docs/figures/06_app_explanation.png)
+
+![The coach checking a PR against the project's own rules](docs/figures/07_app_coach.png)
+
+A few things a demo running on my own API credits needs:
+
+- **Daily limits.** The coach runs on Claude Haiku by default, with Sonnet available on request, and each has its own daily cap (200 and 20 reviews). When a cap is reached, the app still shows the score and explanation, without the advice.
+- **Check before spending.** Links are validated first: a link that isn't a pull request, or a project outside the 50, is rejected before any API call or quota is used.
+- **Honest warnings.** The app says when the author has earlier PRs in the repository (the model is built for first PRs) and when a PR is already closed (the open-PR backlog is today's count).
+- **No cut-off answers.** If Claude's reply hits its length limit, the app says so instead of showing half a sentence.
+- **No guessing about AI use.** In a live test, Haiku told a first-time contributor that their description "may have been written with LLM help", with nothing in the PR to support it. The prompt now says never to guess whether text was written by AI, only to check that any AI disclosure the project requires is filled in. This was added after the evaluation above, which used the earlier prompt.
+
+There's also a FastAPI backend (`src/api.py`) with the same caps, and a `Dockerfile` for running the whole app in a container.
+
+**Hosting.** I built and tested the Docker image to deploy on Hugging Face Spaces, which used to be the usual free home for ML demos. Hugging Face had since stopped offering Docker Spaces on free accounts, so the live app runs on Streamlit Community Cloud straight from this repository instead. That needs the two data files the app reads (the 13 MB PR history and the 10 MB rules index) committed to the repo, and CPU-only PyTorch to keep the install small. The Docker image still works for anyone who wants to run it themselves.
+
 ---
 
 ## What went wrong, and what I learned
@@ -288,8 +316,8 @@ The app uses **Haiku by default, with Sonnet available on request**. Sonnet is c
 - [x] RAG coach v1: checks a PR against the repo's CONTRIBUTING.md and PR template, with decoy handling
 - [x] Coach evaluation: retrieval, answer quality (Haiku vs Sonnet, blind-judged), decoy robustness, human check
 - [x] Live scoring of any PR in the 50 repositories
-- [ ] A/B test design for the coach
-- [ ] FastAPI + Streamlit app, deployed
+- [x] A/B test design for the coach (planned, not run)
+- [x] FastAPI + Streamlit app, deployed on Streamlit Community Cloud
 
 ## Repository structure
 
@@ -316,10 +344,16 @@ src/
   coach.py              retrieves a repo's rules and asks Claude to check a PR against them
   live_pr.py            fetches a live PR and builds its features with the training SQL
   pipeline.py           one call: PR link -> score, explanation, coach advice
+  quota.py              daily limits on coach reviews, shared by the app and the API
+  api.py                FastAPI backend
+app.py                  Streamlit app (the live demo)
+Dockerfile              container for the app (with requirements-app.txt)
 eval/                   coach evaluation scripts and results (retrieval, answers, decoys, hand labels)
 analysis/               data quality checks, funnel, retention, drift, response time, SHAP, calibration, issue-link gap, charts
 models/                 the trained LightGBM model and the current calibration shift, both used by the app
+data/                   only the two files the app needs: the PR history database and the rules index
 docs/figures/           charts used in this README
+docs/ab_test_design.md  how I'd test whether the coach causes more merges
 repos.csv               the 50 selected repositories
 ```
 
@@ -375,6 +409,20 @@ python eval/make_labels.py make        # then fill my_label by hand
 python eval/make_labels.py score
 ```
 
+Run the app or the API locally:
+
+```bash
+streamlit run app.py                          # http://localhost:8501
+uvicorn api:app --app-dir src --port 8000     # interactive docs at http://localhost:8000/docs
+```
+
+Or in Docker (the keys are passed at run time, never stored in the image):
+
+```bash
+docker build -t mergemate .
+docker run --rm -p 7860:7860 --env-file .env mergemate    # http://localhost:7860
+```
+
 To browse the experiment runs:
 
 ```bash
@@ -383,7 +431,7 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 
 ## Built with
 
-Python, DuckDB, SQL, pandas, scikit-learn, LightGBM, Optuna, MLflow, SHAP, matplotlib, LangChain, sentence-transformers, Chroma, Claude API, GitHub REST and GraphQL APIs. Planned: FastAPI, Streamlit, Docker.
+Python, DuckDB, SQL, pandas, scikit-learn, LightGBM, Optuna, MLflow, SHAP, matplotlib, LangChain, sentence-transformers, Chroma, Claude API, FastAPI, Streamlit, Docker, GitHub REST and GraphQL APIs.
 
 ---
 
