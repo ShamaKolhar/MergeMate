@@ -1,6 +1,8 @@
 .venv*/
 .env
-data/
+data/*
+!data/mergemate.duckdb
+!data/chroma/
 __pycache__/
 .vscode/
 scratch/
