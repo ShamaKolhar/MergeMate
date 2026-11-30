@@ -50,7 +50,7 @@ class Coach:
 
     def _chain(self, model):
         if model not in self._chains:
-            self._chains[model] = PROMPT | ChatAnthropic(model=model, max_tokens=3000)
+            self._chains[model] = PROMPT | ChatAnthropic(model=model, max_tokens=8000)
         return self._chains[model]
 
     def retrieve(self, repo, title):
@@ -83,6 +83,8 @@ class Coach:
         if isinstance(content, list):   # thinking + text blocks: keep only the text
             content = "".join(b.get("text", "") for b in content
                               if isinstance(b, dict) and b.get("type") == "text")
+        if reply.response_metadata.get("stop_reason") == "max_tokens":
+            content += "\n\n_(The advice was cut off before the end. Please try again.)_"
         return {"advice": content, "n_rule_chunks": len(rules),
                 "rules": rules, "usage": reply.usage_metadata, "model": model}
 

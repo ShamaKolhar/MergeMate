@@ -1,0 +1,14 @@
+.venv*/
+.git
+.env
+__pycache__/
+scratch/
+mlruns/
+mlartifacts/
+mlflow.db
+eval/
+analysis/
+docs/
+data/*
+!data/mergemate.duckdb
+!data/chroma
